@@ -1,5 +1,5 @@
 -- Migration 001: create the bookings table.
--- Not applied to any database yet. Review first.
+-- Applied by hand to bistro_staging; recorded with: npm run migrate -- --apply --baseline 001
 
 CREATE TABLE bookings (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

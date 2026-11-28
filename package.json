@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/server.js",
+    "migrate": "tsc && node dist/migrate.js",
     "test": "vitest run"
   },
   "devDependencies": {
