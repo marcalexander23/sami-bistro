@@ -14,7 +14,25 @@ export interface NewBookingRow {
 
 // The only thing the booking code needs from a database. Tests pass a fake.
 export interface BookingStore {
-  insert(row: NewBookingRow): Promise<void>;
+  // Saves the booking only if the seats still fit within `capacity`;
+  // otherwise throws SlotFullError and saves nothing.
+  insert(row: NewBookingRow, capacity: number): Promise<void>;
+}
+
+// The restaurant seats 40 people at once.
+export const SEAT_CAPACITY = 40;
+
+// "Do `party` more people fit, when `booked` seats are already taken?"
+// Exactly full is allowed (36 + 4 = 40). One over is refused.
+export function fitsCapacity(booked: number, party: number, capacity: number): boolean {
+  return booked + party <= capacity;
+}
+
+// Thrown by a store when the new booking would go over the seat limit.
+export class SlotFullError extends Error {
+  constructor() {
+    super("Not enough seats left at that time");
+  }
 }
 
 // Thrown by a store when the reference is already used (the UNIQUE rule fired).
@@ -26,7 +44,7 @@ export class DuplicateReferenceError extends Error {
 
 export type CreateResult =
   | { ok: true; reference: string; startsAt: Date; endsAt: Date }
-  | { ok: false; errors: string[] };
+  | { ok: false; errors: string[]; full?: true };
 
 const MAX_ATTEMPTS = 5;
 
@@ -49,17 +67,23 @@ export async function createBooking(
     const token = randomBytes(24).toString("base64url");
     const tokenHash = createHash("sha256").update(token).digest("hex");
     try {
-      await store.insert({
-        reference,
-        tokenHash,
-        name,
-        phone,
-        partySize: input.partySize,
-        startsAt: checked.startsAt,
-        endsAt: checked.endsAt,
-      });
+      await store.insert(
+        {
+          reference,
+          tokenHash,
+          name,
+          phone,
+          partySize: input.partySize,
+          startsAt: checked.startsAt,
+          endsAt: checked.endsAt,
+        },
+        SEAT_CAPACITY,
+      );
       return { ok: true, reference, startsAt: checked.startsAt, endsAt: checked.endsAt };
     } catch (err) {
+      if (err instanceof SlotFullError) {
+        return { ok: false, full: true, errors: ["Sorry, we are fully booked at that time. Please choose another time."] };
+      }
       if (err instanceof DuplicateReferenceError) continue; // try a new reference
       throw err;
     }

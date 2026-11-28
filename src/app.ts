@@ -65,7 +65,8 @@ async function postBooking(req: IncomingMessage, res: ServerResponse, deps: Deps
   try {
     const result = await createBooking(store, input as never, deps.now());
     if (!result.ok) {
-      sendJson(res, 400, { errors: result.errors });
+      // 409 = "the request was fine, but the slot is taken"; 400 = the request broke a rule.
+      sendJson(res, result.full ? 409 : 400, { errors: result.errors });
       return;
     }
     sendJson(res, 201, {

@@ -1,7 +1,10 @@
 import { Pool } from "pg";
-import { BookingStore, DuplicateReferenceError, NewBookingRow } from "./bookings";
+import { BookingStore, DuplicateReferenceError, NewBookingRow, SlotFullError, fitsCapacity } from "./bookings";
 
 let pool: Pool | null = null;
+
+// An arbitrary fixed number that names the "bookings" lock.
+const LOCK_ID = 80_001;
 
 // The connection string comes from the DATABASE_URL secret. If it is missing
 // we return null, and the caller refuses the request (fails closed).
@@ -15,18 +18,38 @@ export function getBookingStore(): BookingStore | null {
   }
   const p = pool;
   return {
-    async insert(row: NewBookingRow): Promise<void> {
+    async insert(row: NewBookingRow, capacity: number): Promise<void> {
+      const client = await p.connect();
       try {
+        await client.query("BEGIN");
+        // One restaurant, one lock: two people booking at the same moment take
+        // turns, so both can't see "36 seats taken" and both squeeze in.
+        // The lock is released automatically at COMMIT or ROLLBACK.
+        await client.query("SELECT pg_advisory_xact_lock($1)", [LOCK_ID]);
+        // Seats already held by any non-cancelled booking whose sitting overlaps this one.
+        const taken = await client.query(
+          `SELECT COALESCE(SUM(party_size), 0)::int AS seats
+             FROM bookings
+            WHERE status <> 'cancelled' AND starts_at < $2 AND ends_at > $1`,
+          [row.startsAt, row.endsAt],
+        );
+        if (!fitsCapacity(taken.rows[0].seats, row.partySize, capacity)) {
+          throw new SlotFullError();
+        }
         // Values go in as $1, $2... parameters, never glued into the SQL text.
-        await p.query(
+        await client.query(
           `INSERT INTO bookings (reference, token_hash, name, phone, party_size, starts_at, ends_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
           [row.reference, row.tokenHash, row.name, row.phone, row.partySize, row.startsAt, row.endsAt],
         );
+        await client.query("COMMIT");
       } catch (err) {
+        await client.query("ROLLBACK").catch(() => undefined);
         // 23505 is Postgres's code for "unique rule broken".
         if ((err as { code?: string }).code === "23505") throw new DuplicateReferenceError();
         throw err;
+      } finally {
+        client.release();
       }
     },
   };
