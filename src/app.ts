@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { BookingStore, createBooking } from "./bookings";
 import { getBookingStore } from "./db";
+import { BOOKING_PAGE_HEADERS, BOOKING_PAGE_HTML } from "./booking-page";
 
 // The request handler lives here, separate from the code that opens the port,
 // so tests can call it without starting a real server.
@@ -108,6 +109,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ message: greeting }));
+    return;
+  }
+
+  // The customer-facing booking page (a form that calls POST /bookings).
+  if (req.method === "GET" && path === "/book") {
+    res.writeHead(200, BOOKING_PAGE_HEADERS);
+    res.end(BOOKING_PAGE_HTML);
     return;
   }
 
