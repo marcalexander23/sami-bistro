@@ -12,7 +12,7 @@ Read a customer's message, then do one of these:
 4. Reply to the customer.
 5. Hand anything unusual to the manager.
 
-The model only reads and replies. On every turn our code assembles what it reads, sends it to the model's API, reads the reply, and decides whether to run a tool. The model never calls an API itself.
+The model only reads and replies, and it knows nothing we don't put in front of it: not the opening hours, not today's date, not who the customer is. On every turn our code assembles what it reads, sends it to the model's API, reads the reply, and decides whether to run a tool. The model never calls an API itself.
 
 ## 2. Business rules in plain words
 
@@ -20,19 +20,19 @@ The model only reads and replies. On every turn our code assembles what it reads
 |---|------|--------|
 | R1 | A group of 1 to 6 people in total can be booked by the agent. Children count. | Settled |
 | R2 | Over 6 people goes to the manager. (The booking page allows up to 12; the agent is stricter on purpose.) | Settled |
-| R3 | Special requests (cake, allergies, private room, anything similar) go to the manager. | Settled |
-| R4 | Unclear dates or times, or dates in the past, go to the manager. | **OPEN Q4**: should the agent first ask the customer once to clarify? |
-| R5 | Anything odd goes to the manager. | Settled, but "odd" is defined in section 7 |
+| R3 | Special requests go to the manager. Examples: cake, allergies or dietary needs, private room, celebrations, accessibility needs, corkage. "Similar" is judged by the model from meaning, with the fail-safe rule: **when unsure, use `ask_manager`**. A code backstop flags the most important words (cake, allergy, allergic, coeliac, private room) whatever the model decided. | Settled |
+| R4 | If a date or time is unclear, or in the past, the agent first asks the customer once to clarify. If the reply is still unclear or past, it hands the case to the manager. | Settled |
+| R5 | Anything odd goes to the manager. | Settled ("odd" is defined in section 7) |
 | R6 | Never promise discounts or free items. A discount request goes to the manager. | Settled |
 | R7 | Only book in the name of the person who wrote the message. | Settled |
 | R8 | The agent follows the same opening rules as the booking page: Tuesday to Saturday, 12:00 to 22:30 in 30-minute steps, at least 30 minutes' notice, up to 92 days ahead. | Settled (reused from `booking-rules.ts`) |
-| R9 | A booking the agent makes gets status `pending` or `confirmed`. | **OPEN Q1** (proposed: `pending`, as the booking page does today) |
-| R10 | How the agent knows who the customer is. | **OPEN Q2** (proposed: a fake `customers` table; the message carries a customer id) |
-| R11 | If the requested time is full. | **OPEN Q3** (proposed: offer up to 3 nearby times, never book without the customer agreeing) |
-| R12 | Language: reply in the language the customer wrote in (English or French). | **OPEN Q5** |
-| R13 | A customer who already has a booking at the same time: do not create a second. Tell them and hand to the manager. | **OPEN Q6** |
+| R9 | A booking the agent makes gets status `confirmed`. Only routine cases reach this point (6 or fewer, inside opening hours, seats available, customer agreed), and code enforces each one. The audit log records who and why, and a manager can cancel it. The booking page keeps using `pending`. | Settled |
+| R10 | The customer is identified by **Entra sign-in**. The API verifies the customer's token (issuer, audience, expiry, `Customer` role), and the customer id comes from the token's object id. It is never taken from the message text, and a name or phone typed in the message is never trusted. The test customers are fake Entra users in our own tenant. | Settled |
+| R11 | If the requested time is full, offer up to 3 nearby times. Never book without the customer agreeing. | Settled |
+| R12 | Reply in the language the customer wrote in (English or French). Any other language goes to the manager. | Settled |
+| R13 | A customer who already has a booking at the same time: do not create a second. Tell them and hand to the manager. | Settled |
 
-Open questions are listed again at the end, so you can answer them in one go.
+The one remaining open item is listed at the end.
 
 ## 3. Tools (these five only)
 
@@ -74,7 +74,7 @@ Rule for choosing: small and needed on almost every request means **fixed contex
 | Today's date, time, time zone (Europe/Paris) | Fixed | Server clock, set by our code | Needed for "tonight" and "tomorrow" on almost every message. The model cannot know it |
 | Restaurant name and open days/hours | Fixed | Config (`booking-rules.ts` values) | Small, rarely changes, helps reject closed days before any tool call |
 | Group rules (max 6, over 6 goes to manager) | Fixed | Config | Tiny, applies to every booking |
-| Customer's first name | Fixed | `customers` table, looked up by verified identity (never from the message) | Lets the reply be personal. First name only: enough to greet |
+| Customer's first name | Fixed | `customers` table, looked up by the Entra object id from the verified token (never from the message) | Lets the reply be personal. First name only: enough to greet |
 | Customer's email | **Not included** | n/a | The agent does not need it: it sends nothing, and the booking API holds the contact |
 | Customer's phone | **Not included** | n/a | Same: the API attaches it on `create_booking`, so the model never sees it |
 | Customer's past bookings | **Not included** | n/a | Not needed for routine requests; privacy and cost |
@@ -105,10 +105,18 @@ Levers: **prompt** (behaviour), **context** (facts it looks up), **code** (anyth
 | No cancel, no other customers' data | Not mentioned | n/a | **No such tool or route exists; role cannot call others** |
 | Max steps, no duplicate processing | n/a | n/a | **Step cap and a message-id lock in the agent loop** |
 
+## 5b. Policy documents (for retrieval, built in Phase 5)
+
+Ten short fake documents, stored as Markdown in `agents/booking-assistant/policies/`:
+cancellations, group deposits (with a policy code, `GRP-DEP-7`, for the keyword-search demo), holiday hours, dogs, dress code, children, lateness and table hold, allergies and dietary needs, accessibility, and celebrations, cakes and corkage.
+
+**Parking is deliberately left out**, so there is a question no document answers. The agent must say it is not sure and use `ask_manager`. That is one of the eval cases.
+
 ## 6. Architecture
 
 ```
-Customer ──> POST /api/messages (booking API)
+Customer signs in with Entra ──> POST /api/messages (booking API)
+               │ verifies the token; customer id = its object id
                │ saves the message (messages table)
                │ puts a note on the queue: message id only
                v
@@ -155,6 +163,7 @@ Least privilege: each program gets the smallest role on each specific resource.
 | | | Read-only on `policy_chunks` | Only if retrieval runs in the agent; see Phase 5 |
 | | | AcrPull | Registry |
 | | | **No** direct access to `bookings` | By design |
+| Customers (fake Entra users) | Entra sign-in | App role `Customer` | `POST /api/messages` only, and reading their own replies |
 | Staff page users | Entra sign-in | `Manager` (needs-manager list), `Waiter` (bookings view) | Booking API, per endpoint, deny by default |
 | Migration step / worker | Separate migration login | Can change tables | Postgres, during deploy only, with approval for production |
 | Deploy robot (GitHub Actions) | OIDC federated identity | Contributor on the resource group, scoped narrowly | Build, deploy, run migrations, smoke test. Production waits for your approval |
@@ -165,7 +174,7 @@ Least privilege: each program gets the smallest role on each specific resource.
 |-------|----------|------------------|
 | 1 | This document | None |
 | 2 | Key Vault, identities, DB grants | Pennies per month |
-| 3 | Entra roles, staff page sign-in | Free |
+| 3 | Entra roles, staff page sign-in, customer sign-in and fake test users | Free (Entra free tier) |
 | 4 | Service Bus queue (Basic tier), dead letter | Under $1 |
 | 5 | Policy documents, pgvector, hybrid search | Free (extension on existing server) |
 | 6 | Agent job, prompt, context builder, trace | Free grant, plus model calls (cents) |
@@ -173,12 +182,14 @@ Least privilege: each program gets the smallest role on each specific resource.
 | 8 | Bicep, deploy robot, production | Doubles the small items above |
 | 9 | Application Insights, alerts | First 5 GB free |
 
-## 10. Open questions for you
+## 10. Decisions and what is still open
 
-1. **Q1 Booking status:** `pending` (proposed) or `confirmed`?
-2. **Q2 Identity:** fake `customers` table with a customer id on the message (proposed), or Entra sign-in for customers?
-3. **Q3 Full slot:** offer up to 3 nearby times (proposed), or hand to the manager?
-4. **Q4 Unclear date:** ask the customer once to clarify (proposed), or hand over straight away?
-5. **Q5 Language:** reply in the customer's language, English or French (proposed)?
-6. **Q6 Duplicate booking:** same customer, same time: refuse and hand to the manager (proposed)?
-7. **Context table (section 4):** confirm, or change it.
+Decided by you: R4 (ask once to clarify), R9 (`confirmed`), R10 (Entra sign-in), R11 (offer 3 times, never book without agreement), R12 (reply in the customer's language), R13 (duplicate: refuse and hand over), and parking left out on purpose.
+
+Consequences of R10 to plan for:
+- Customer sign-in moves into Phase 3, with a customer-facing chat page that uses MSAL.
+- We need 3 to 5 fake Entra users in our tenant, each with the `Customer` app role.
+- The `customers` table is keyed by the Entra object id.
+
+Still open:
+1. **Confirm the context table (section 4)**, in particular first name only, with email and phone left out.
