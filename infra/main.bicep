@@ -19,7 +19,7 @@ param suffix string = 'k4q'
 
 // Built-in role: Key Vault Secrets User (read secret values, nothing else).
 // Role definition IDs are fixed GUIDs published by Microsoft.
-var keyVaultSecretsUserRoleId = '4633458b-17de-40c2-a1d9-b2d7c8b0ee3a'
+var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 
 var vaultName = 'kv-sami-${environment}-${suffix}'
 
