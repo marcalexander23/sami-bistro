@@ -7,8 +7,8 @@ on that vault only. It holds no secret values.
 Preview first (changes nothing), then create:
 
 ```powershell
-az deployment group what-if -g rg-sami-bistro -f infra/main.bicep -p infra/staging.bicepparam
-az deployment group create  -g rg-sami-bistro -f infra/main.bicep -p infra/staging.bicepparam
+az deployment group what-if --resource-group rg-sami-bistro --parameters infra/staging.bicepparam
+az deployment group create --resource-group rg-sami-bistro --parameters infra/staging.bicepparam
 ```
 
 Production uses `infra/prod.bicepparam` and needs approval.
