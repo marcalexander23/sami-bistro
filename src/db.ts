@@ -1,4 +1,5 @@
-import { Pool } from "pg";
+import { Pool, PoolConfig } from "pg";
+import { entraPoolConfig } from "./db-auth";
 import { BookingStore, DuplicateReferenceError, NewBookingRow, SlotFullError, fitsCapacity } from "./bookings";
 
 let pool: Pool | null = null;
@@ -6,13 +7,27 @@ let pool: Pool | null = null;
 // An arbitrary fixed number that names the "bookings" lock.
 const LOCK_ID = 80_001;
 
-// The connection string comes from the DATABASE_URL secret. If it is missing
-// we return null, and the caller refuses the request (fails closed).
+// Two ways to connect, chosen by the DB_AUTH setting:
+//   (not set)       the DATABASE_URL secret, which has the password inside it.
+//   DB_AUTH=entra   the app's managed identity, with no password (see db-auth.ts).
+// If what the chosen way needs is missing we return null, and the caller
+// refuses the request (fails closed).
 export function getBookingStore(): BookingStore | null {
-  const url = process.env.DATABASE_URL;
-  if (!url) return null;
   if (!pool) {
-    pool = new Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 10000 });
+    let config: PoolConfig;
+    if (process.env.DB_AUTH === "entra") {
+      const result = entraPoolConfig(process.env);
+      if ("missing" in result) {
+        console.error(`Database login by identity is not configured. Missing: ${result.missing.join(", ")}`);
+        return null;
+      }
+      config = result.config;
+    } else {
+      const url = process.env.DATABASE_URL;
+      if (!url) return null;
+      config = { connectionString: url };
+    }
+    pool = new Pool({ ...config, max: 5, connectionTimeoutMillis: 10000 });
     // An idle connection dropping must not crash the whole app.
     pool.on("error", (err) => console.error("Database pool error:", err.message));
   }
