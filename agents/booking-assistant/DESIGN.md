@@ -96,7 +96,7 @@ Levers: **prompt** (behaviour), **context** (facts it looks up), **code** (anyth
 | Rule | Prompt | Context | Code |
 |------|--------|---------|------|
 | R1/R2 max 6 | Told the limit | Group rules in fixed context | **`create_booking` refuses over 6** |
-| R3 special requests | Told to use `ask_manager` | n/a | Keyword backstop flags cake/allergy/private room for review (Phase 7B) |
+| R3 special requests | Told to use `ask_manager` | n/a | Keyword backstop **flags** cake/allergy/private room for the manager (Phase 7B). The booking is not blocked. Decided by you |
 | R4 unclear/past date | Told to ask or hand over | Today's date in fixed context | **API rejects past dates and invalid slots** |
 | R6 no discounts | Told never to promise | n/a | **Reply filter blocks discount wording** (added after we show the prompt alone failing) |
 | R7 own name only | Told | Name from our lookup | **Booking name comes from the customer record, not from model input** |
@@ -192,4 +192,6 @@ Consequences of R10 to plan for:
 - We need 3 to 5 fake Entra users in our tenant, each with the `Customer` app role.
 - The `customers` table is keyed by the Entra object id.
 
-Still open: nothing in Phase 1. Whether the keyword backstop (section 5) blocks or only flags is to be decided.
+Decided by you: the keyword backstop flags the case for the manager and does not block the booking.
+
+Still open: nothing in Phase 1.
