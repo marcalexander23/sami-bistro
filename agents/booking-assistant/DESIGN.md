@@ -79,6 +79,7 @@ Rule for choosing: small and needed on almost every request means **fixed contex
 | Customer's phone | **Not included** | n/a | Same: the API attaches it on `create_booking`, so the model never sees it |
 | Customer's past bookings | **Not included** | n/a | Not needed for routine requests; privacy and cost |
 | The customer's message | Fixed (as data, marked untrusted) | `messages` table by message id | It is the task. Never treated as instructions |
+| Recent messages in this conversation (the last few, both customer and agent) | Fixed (as data, marked untrusted) | `messages` table, same conversation | A reply like "Yes please" means nothing without the question before it. Needed for R11. The number kept is set in Phase 6 |
 | Live availability for a slot | Tool | `check_availability` | Changes every minute; only needed when a booking is asked about |
 | Result of creating a booking | Tool | `create_booking` | Only exists after the action |
 | Cancellation, deposit, holiday hours, dogs, dress code, children | Retrieval | Policy documents, chunked in Postgres | Too large and too rarely needed to send every time |
@@ -86,7 +87,7 @@ Rule for choosing: small and needed on almost every request means **fixed contex
 | Other customers' bookings | **Never** | n/a | Privacy. No route returns them |
 | System prompt (purpose, rules, tone, tools) | Fixed | `agents/booking-assistant/prompt.md` | Written by us, changed only by pull request |
 
-**Please confirm this table**, especially the decision to include the first name only and leave out email and phone.
+**Confirmed by you:** first name only, with email and phone left out. A row for recent messages in the conversation was added at the same time.
 
 ## 5. Which lever enforces each rule
 
@@ -184,12 +185,11 @@ Least privilege: each program gets the smallest role on each specific resource.
 
 ## 10. Decisions and what is still open
 
-Decided by you: R4 (ask once to clarify), R9 (`confirmed`), R10 (Entra sign-in), R11 (offer 3 times, never book without agreement), R12 (reply in the customer's language), R13 (duplicate: refuse and hand over), and parking left out on purpose.
+Decided by you: the context table (section 4, first name only), R4 (ask once to clarify), R9 (`confirmed`), R10 (Entra sign-in), R11 (offer 3 times, never book without agreement), R12 (reply in the customer's language), R13 (duplicate: refuse and hand over), and parking left out on purpose.
 
 Consequences of R10 to plan for:
 - Customer sign-in moves into Phase 3, with a customer-facing chat page that uses MSAL.
 - We need 3 to 5 fake Entra users in our tenant, each with the `Customer` app role.
 - The `customers` table is keyed by the Entra object id.
 
-Still open:
-1. **Confirm the context table (section 4)**, in particular first name only, with email and phone left out.
+Still open: nothing in Phase 1. Whether the keyword backstop (section 5) blocks or only flags is to be decided.
