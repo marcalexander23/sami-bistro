@@ -1,6 +1,8 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { BookingStore, createBooking } from "./bookings";
 import { getBookingStore } from "./db";
+import { AuthSettings, KeyLookup, Role, authSettingsFromEnv, bearerToken, createKeyLookup, verifyToken } from "./auth";
+import { checkAvailability } from "./availability";
 import { BOOKING_PAGE_HEADERS, BOOKING_PAGE_HTML } from "./booking-page";
 
 // The request handler lives here, separate from the code that opens the port,
@@ -15,6 +17,60 @@ const MENU = [
 export interface Deps {
   getStore: () => BookingStore | null;
   now: () => Date;
+  // Sign-in checks. If settings are missing, every protected route refuses (503).
+  auth?: { settings: AuthSettings | null; lookupKey: KeyLookup };
+}
+
+// Routes anyone may call, with no sign-in. Everything else must name its roles
+// in PROTECTED_ROUTES, and anything in neither list is a 404.
+export const PUBLIC_ROUTES = [
+  "GET /hello", "GET /book", "GET /menu", "GET /specials", "GET /health", "POST /bookings",
+];
+export const PROTECTED_ROUTES: Record<string, Role[]> = {
+  "GET /api/availability": ["BookingAgent"],
+};
+
+// Returns true if the caller may continue. Otherwise it has already answered:
+// 503 if sign-in is not configured, 401 if not signed in, 403 if the role is wrong.
+async function requireRole(req: IncomingMessage, res: ServerResponse, deps: Deps, allowed: Role[]): Promise<boolean> {
+  if (!deps.auth?.settings) {
+    sendJson(res, 503, { error: "Sign-in is not available right now" });
+    return false;
+  }
+  const token = bearerToken(req);
+  const caller = token
+    ? await verifyToken(token, deps.auth.settings, deps.auth.lookupKey, Math.floor(deps.now().getTime() / 1000))
+    : null;
+  if (!caller) {
+    res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": "Bearer" });
+    res.end(JSON.stringify({ error: "Sign in required" }));
+    return false;
+  }
+  if (!caller.roles.some((r) => allowed.includes(r))) {
+    sendJson(res, 403, { error: "Not allowed" });
+    return false;
+  }
+  return true;
+}
+
+async function getAvailability(req: IncomingMessage, res: ServerResponse, deps: Deps): Promise<void> {
+  const store = deps.getStore();
+  if (!store) {
+    sendJson(res, 503, { error: "Bookings are not available right now" });
+    return;
+  }
+  const q = new URL(req.url ?? "/", "http://localhost").searchParams;
+  const size = q.get("party_size");
+  const result = await checkAvailability(
+    store,
+    { date: q.get("date") ?? "", time: q.get("time") ?? "", partySize: size !== null && /^\d+$/.test(size) ? Number(size) : NaN },
+    deps.now(),
+  );
+  if (!result.ok) {
+    sendJson(res, 400, { errors: result.errors });
+    return;
+  }
+  sendJson(res, 200, { available: result.available, alternatives: result.alternatives });
 }
 
 const MAX_BODY_BYTES = 10_000;
@@ -90,11 +146,29 @@ export function createHandler(deps: Deps) {
       });
       return;
     }
+    const key = `${req.method} ${(req.url ?? "/").split("?")[0]}`;
+    const allowed = PROTECTED_ROUTES[key];
+    if (allowed) {
+      requireRole(req, res, deps, allowed)
+        .then(async (ok) => {
+          if (ok) await getAvailability(req, res, deps);
+        })
+        .catch((err) => {
+          console.error("Request failed:", err instanceof Error ? err.message : "unknown error");
+          if (!res.headersSent) sendJson(res, 500, { error: "Something went wrong. Please try again." });
+        });
+      return;
+    }
     handle(req, res);
   };
 }
 
-export const handler = createHandler({ getStore: getBookingStore, now: () => new Date() });
+const authSettings = authSettingsFromEnv(process.env);
+export const handler = createHandler({
+  getStore: getBookingStore,
+  now: () => new Date(),
+  auth: { settings: authSettings, lookupKey: authSettings ? createKeyLookup(authSettings.tenantId) : async () => null },
+});
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const path = (req.url ?? "/").split("?")[0];

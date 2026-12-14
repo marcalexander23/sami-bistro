@@ -17,6 +17,8 @@ export interface BookingStore {
   // Saves the booking only if the seats still fit within `capacity`;
   // otherwise throws SlotFullError and saves nothing.
   insert(row: NewBookingRow, capacity: number): Promise<void>;
+  // Seats held by non-cancelled bookings whose sitting overlaps this window.
+  seatsTaken(startsAt: Date, endsAt: Date): Promise<number>;
 }
 
 // The restaurant seats 40 people at once.

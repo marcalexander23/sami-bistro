@@ -33,6 +33,15 @@ export function getBookingStore(): BookingStore | null {
   }
   const p = pool;
   return {
+    async seatsTaken(startsAt: Date, endsAt: Date): Promise<number> {
+      const r = await p.query(
+        `SELECT COALESCE(SUM(party_size), 0)::int AS seats
+           FROM bookings
+          WHERE status <> 'cancelled' AND starts_at < $2 AND ends_at > $1`,
+        [startsAt, endsAt],
+      );
+      return r.rows[0].seats;
+    },
     async insert(row: NewBookingRow, capacity: number): Promise<void> {
       const client = await p.connect();
       try {
